@@ -32,9 +32,25 @@ export function setAIConfig(config: AIConfig | null): void {
 }
 
 export function normalizeServerUrl(value: string): string {
-  let url = String(value || "").trim().replace(/\/+$/, "").replace(/\/v1$/, "");
+  let url = String(value || "").trim().replace(/\/+$/, "").replace(/\/(chat\/completions|models)$/, "");
   if (url && !/^https?:\/\//i.test(url)) url = `http://${url}`;
   return url;
+}
+
+function openAiEndpoint(config: AIConfig, path: string): string {
+  const base = config.url.replace(/\/+$/, "");
+  if (/\/(v1|v1beta|openai)$/i.test(base) || /\/v1beta\/openai$/i.test(base) || /\/openai\/v1$/i.test(base)) return `${base}/${path}`;
+  if (/\/v\d/i.test(base)) return `${base}/${path}`;
+  return `${base}/v1/${path}`;
+}
+
+function isLocalAI(url: string): boolean {
+  try {
+    const host = new URL(url).hostname;
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local") || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+  } catch {
+    return true;
+  }
 }
 
 export interface AIChatMessage {
@@ -69,7 +85,7 @@ function headers(config: AIConfig, json: boolean): Record<string, string> {
 function withCorsHint(config: AIConfig, err: unknown, streaming: boolean): never {
   const probe = async () => {
     try {
-      await request(`${config.url}/v1/models`, { headers: headers(config, false) }, 6000);
+      await request(openAiEndpoint(config, "models"), { headers: headers(config, false) }, 6000);
       return true;
     } catch {
       return false;
@@ -79,7 +95,7 @@ function withCorsHint(config: AIConfig, err: unknown, streaming: boolean): never
     if (reachable) console.warn("AI server is reachable, but POST with JSON was blocked by CORS preflight");
   });
   throw new Error(
-    `Server is reachable (GET /v1/models works) but the ${streaming ? "streaming " : ""}POST to /v1/chat/completions is blocked — your server isn't handling the CORS preflight (OPTIONS request) for POST with a JSON body. Fix: for Ollama run \`OLLAMA_HOST=0.0.0.0 OLLAMA_ORIGINS=* ollama serve\`; for llama.cpp add \`--cors '*'\`; for LM Studio enable CORS in Server settings. ${normalizeError(err)}`,
+    `Server is reachable (GET ${openAiEndpoint(config, "models")} works) but the ${streaming ? "streaming " : ""}POST to ${openAiEndpoint(config, "chat/completions")} is blocked — your server isn't handling the CORS preflight (OPTIONS request) for POST with a JSON body. Fix: for Ollama run \`OLLAMA_HOST=0.0.0.0 OLLAMA_ORIGINS=* ollama serve\`; for llama.cpp add \`--cors '*'\`; for LM Studio enable CORS in Server settings. ${normalizeError(err)}`,
   );
 }
 
@@ -97,15 +113,19 @@ async function serverChat(config: AIConfig, messages: AIChatMessage[], maxTokens
     temperature: 0.3,
     stream: !!onChunk,
     messages: withSystem(messages),
-    chat_template_kwargs: { enable_thinking: false },
+    ...(isLocalAI(config.url) ? { chat_template_kwargs: { enable_thinking: false } } : {}),
   });
+  const endpoint = openAiEndpoint(config, "chat/completions");
   let response: Response;
   try {
-    response = await request(`${config.url}/v1/chat/completions`, { method: "POST", headers: headers(config, true), body }, 90000);
+    response = await request(endpoint, { method: "POST", headers: headers(config, true), body }, 90000);
   } catch (err) {
     withCorsHint(config, err, !!onChunk);
   }
-  if (!response.ok) throw new Error(`Server returned HTTP ${response.status}${response.status === 404 ? " (check the model name)" : ""}`);
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Server returned HTTP ${response.status}${response.status === 404 ? " (check the model name)" : ""}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
+  }
   if (onChunk) {
     if (!response.body) throw new Error("Server did not return a stream");
     const reader = response.body.getReader();
@@ -328,15 +348,16 @@ export async function askAIChat(messages: AIChatMessage[], maxTokens = 300, onCh
 }
 
 export async function testAIConfig(config: AIConfig): Promise<{ ok: boolean; models: string[]; message: string }> {
-  const response = await request(`${config.url}/v1/models`, { headers: headers(config, false) }, 8000);
-  if (!response.ok) throw new Error(`Server returned HTTP ${response.status} for /v1/models — is this an OpenAI-compatible server?`);
+  const modelsEndpoint = openAiEndpoint(config, "models");
+  const response = await request(modelsEndpoint, { headers: headers(config, false) }, 8000);
+  if (!response.ok) throw new Error(`Server returned HTTP ${response.status} for ${modelsEndpoint} — is this an OpenAI-compatible server?`);
   const json = await response.json();
   const models: string[] = (json?.data || []).map((model: { id?: string }) => model.id).filter(Boolean);
   if (!config.model) {
     config.model = models[0] || "";
     if (!config.model) throw new Error("Connected, but the server lists no models — pull one first and enter its name.");
   }
-  const chat = await request(`${config.url}/v1/chat/completions`, {
+  const chat = await request(openAiEndpoint(config, "chat/completions"), {
     method: "POST",
     headers: headers(config, true),
     body: JSON.stringify({ model: config.model, max_tokens: 5, temperature: 0, stream: false, messages: withSystem(messagesFor("Reply with the single word: ok")) }),

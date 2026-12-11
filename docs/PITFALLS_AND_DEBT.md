@@ -101,8 +101,8 @@ Read this before changing CSS, persistence, history, flows, AI, or the generated
 - `localHandlerFactory()` is stringified into a Blob worker; keep it self-contained with no outer-scope references.
 - The main-thread fallback must implement the same message contract.
 - Streaming accepts `delta.content` and `delta.reasoning_content`; non-streaming has many response-field fallbacks.
-- Server-mode CORS diagnostics depend on being able to reach `GET /v1/models`.
-- Home assistant tools are exact phrase matches, not structured function calling; article assistant mode bypasses them and sends `askAIChat()` history to `/v1/chat/completions`.
+- Server-mode CORS diagnostics depend on being able to reach the resolved `models` endpoint (`/v1/models` for bare hosts, `/v1beta/openai/models` for Gemini).
+- Home assistant tools are exact phrase matches, not structured function calling; article assistant mode bypasses them and sends `askAIChat()` history to the resolved `chat/completions` endpoint without duplicating a version path already present in the server URL.
 
 ## Backup gaps
 

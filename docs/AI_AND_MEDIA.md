@@ -20,12 +20,13 @@ Prompt helpers:
 
 Config key: `aussieAiServer`, shape `{ url, model, apiKey? }`.
 
-- `normalizeServerUrl()` trims trailing `/v1` and adds `http://` when no scheme is present.
-- `testAIConfig()` checks `GET /v1/models` and then a tiny `POST /v1/chat/completions`.
-- `serverChat()` posts OpenAI-compatible chat requests with `temperature: 0.3` and `chat_template_kwargs.enable_thinking = false`.
+- `normalizeServerUrl()` trims a pasted `/models` or `/chat/completions` suffix and adds `http://` when no scheme is present.
+- `openAiEndpoint()` preserves versioned bases such as `https://generativelanguage.googleapis.com/v1beta/openai`; it adds `/v1` only for bare hosts.
+- `testAIConfig()` checks the resolved `models` endpoint and then a tiny `chat/completions` POST.
+- `serverChat()` posts OpenAI-compatible chat requests with `temperature: 0.3`; the non-standard `chat_template_kwargs.enable_thinking = false` field is sent only to local/LAN servers.
 - Streaming uses SSE `data:` rows and accepts `delta.content` or `delta.reasoning_content`.
 - Non-streaming responses are checked against many field fallbacks (`message.content`, `reasoning_content`, `text`, `content`, etc.).
-- On POST failure, `withCorsHint()` probes `/v1/models`. If reachable, the error explains that JSON POST preflight is blocked and suggests Ollama/LM Studio CORS settings.
+- On POST failure, `withCorsHint()` probes the resolved `models` endpoint. If reachable, the error explains that JSON POST preflight is blocked and suggests Ollama/LM Studio CORS settings.
 
 ## Embedded local mode
 
